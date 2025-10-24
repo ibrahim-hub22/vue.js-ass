@@ -5,7 +5,7 @@ import axios from 'axios'
 import { RouterLink } from 'vue-router'
 
 import type { ITodo } from '@/types'
-import TodoForm from '@/components/TodoFrom.vue'
+import TodoForm from '@/components/TodoForm.vue'
 import DeleteModal from '@/components/DeleteModal.vue'
 import { getCachedTodos, setCachedTodos } from '@/utils/localCache' // you named it localCache
 
@@ -61,8 +61,11 @@ const createTodoMutation = useMutation<ITodo, Error, Omit<ITodo, 'id'>>({
     const prev = (await getCachedTodos<ITodo[]>()) || []
     const updated = [newTodo, ...prev]
     await setCachedTodos(updated)
-    queryClient.invalidateQueries({ queryKey: ['todos'] })
+    await queryClient.invalidateQueries({ queryKey: ['todos'] })
     isCreating.value = false
+  },
+  onError: (error) => {
+    console.error('Failed to create todo:', error)
   },
 })
 
@@ -78,8 +81,11 @@ const updateTodoMutation = useMutation<ITodo, Error, ITodo>({
     const cached = (await getCachedTodos<ITodo[]>()) || []
     const newTodos = (cached || []).map((t) => (t.id === updatedTodo.id ? updatedTodo : t))
     await setCachedTodos(newTodos)
-    queryClient.invalidateQueries({ queryKey: ['todos'] })
+    await queryClient.invalidateQueries({ queryKey: ['todos'] })
     editingTodo.value = null
+  },
+  onError: (error) => {
+    console.error('Failed to update todo:', error)
   },
 })
 
@@ -92,8 +98,11 @@ const deleteTodoMutation = useMutation<number, Error, number>({
     const cached = (await getCachedTodos<ITodo[]>()) || []
     const remaining = (cached || []).filter((t) => t.id !== deletedId)
     await setCachedTodos(remaining)
-    queryClient.invalidateQueries({ queryKey: ['todos'] })
+    await queryClient.invalidateQueries({ queryKey: ['todos'] })
     todoToDeleteId.value = null
+  },
+  onError: (error) => {
+    console.error('Failed to delete todo:', error)
   },
 })
 
@@ -185,8 +194,13 @@ function nextPage() {
     </div>
 
     <!-- Loading / Error -->
-    <div v-if="isLoading" class="p-6 text-center">Loading todos...</div>
-    <div v-else-if="isError" class="p-6 text-center text-red-600">Error loading todos.</div>
+    <div v-if="isLoading" class="p-6 text-center">
+      <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+      <p class="mt-2">Loading todos...</p>
+    </div>
+    <div v-else-if="isError" class="p-6 text-center text-red-600 bg-red-50 rounded-lg">
+      <p>Error loading todos. Please try again.</p>
+    </div>
 
     <!-- Create Modal -->
     <div v-if="isCreating">
@@ -201,66 +215,83 @@ function nextPage() {
 
     <!-- Search + Filter -->
     <div class="flex flex-col md:flex-row md:items-center gap-4 mb-6">
-      <input
-        type="text"
-        placeholder="Search by title..."
-        v-model="search"
-        @input="page = 1"
-        class="w-full md:w-1/2 px-3 py-2 border rounded flex-1"
-      />
+      <div class="flex-1">
+        <label for="search" class="sr-only">Search todos</label>
+        <input
+          id="search"
+          type="text"
+          placeholder="Search by title..."
+          v-model="search"
+          @input="page = 1"
+          class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
+        />
+      </div>
 
-      <select
-        v-model="status"
-        @change="page = 1"
-        class="w-full md:w-1/3 px-3 py-2 border rounded flex-1"
-      >
-        <option value="all">All</option>
-        <option value="completed">Completed</option>
-        <option value="incomplete">Incomplete</option>
-      </select>
+      <div class="flex-1">
+        <label for="status-filter" class="sr-only">Filter by status</label>
+        <select
+          id="status-filter"
+          v-model="status"
+          @change="page = 1"
+          class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
+        >
+          <option value="all">All</option>
+          <option value="completed">Completed</option>
+          <option value="incomplete">Incomplete</option>
+        </select>
+      </div>
     </div>
 
     <!-- Todos List -->
-    <ul class="space-y-4 mb-6">
+    <ul class="space-y-4 mb-6" role="list">
       <li
         v-for="todo in currentTodos"
         :key="todo.id"
         :class="[
-          'border p-4 rounded shadow hover:shadow-md transition',
+          'border p-4 rounded-lg shadow-sm hover:shadow-md transition-all duration-200',
           todo.completed
-            ? 'bg-green-100 text-green-800 border-green-200'
-            : 'bg-yellow-100 text-yellow-800 border-yellow-200',
+            ? 'bg-green-50 text-green-800 border-green-200'
+            : 'bg-yellow-50 text-yellow-800 border-yellow-200',
         ]"
       >
-        <div class="flex justify-between">
+        <div class="flex justify-between items-start">
           <RouterLink
             :to="`/todos/${todo.id}`"
-            class="block text-lg font-medium hover:underline flex-1"
+            class="block text-lg font-medium hover:underline flex-1 mr-4"
+            :aria-label="`View details for ${todo.title}`"
           >
             {{ todo.title }}
           </RouterLink>
 
-          <div class="flex gap-3">
-            <button @click="startEdit(todo)" aria-label="Edit">
-              <SquarePen />
+          <div class="flex gap-2">
+            <button 
+              @click="startEdit(todo)" 
+              class="p-2 text-blue-600 hover:bg-blue-100 rounded-lg transition-colors"
+              aria-label="Edit todo"
+            >
+              <SquarePen class="w-4 h-4" />
             </button>
-            <button @click="confirmDelete(todo)" class="text-red-600" aria-label="Delete">
-              <Trash2 />
+            <button 
+              @click="confirmDelete(todo)" 
+              class="p-2 text-red-600 hover:bg-red-100 rounded-lg transition-colors"
+              aria-label="Delete todo"
+            >
+              <Trash2 class="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        <p class="text-sm text-gray-600 flex gap-1 items-center">
+        <div class="text-sm text-gray-600 flex gap-1 items-center mt-2">
           <template v-if="todo.completed">
-            <Check class="inline w-4 h-full text-green-500" />
+            <Check class="inline w-4 h-4 text-green-500" />
             <span>Completed</span>
           </template>
 
           <template v-else>
-            <X class="inline w-4 h-full text-red-500" />
+            <X class="inline w-4 h-4 text-red-500" />
             <span>Not completed</span>
           </template>
-        </p>
+        </div>
       </li>
     </ul>
 
@@ -277,21 +308,23 @@ function nextPage() {
     </div>
 
     <!-- Pagination -->
-    <div class="flex justify-between items-center">
+    <div class="flex justify-between items-center mt-8">
       <button
         @click="prevPage"
         :disabled="page === 1"
-        class="px-4 py-2 bg-gray-200 rounded disabled:opacity-50"
+        class="px-4 py-2 bg-gray-200 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-300 transition-colors"
+        aria-label="Previous page"
       >
         ← Previous
       </button>
 
-      <span class="text-sm"> Page {{ page }} of {{ totalPages || 1 }} </span>
+      <span class="text-sm text-gray-600"> Page {{ page }} of {{ totalPages || 1 }} </span>
 
       <button
         @click="nextPage"
         :disabled="page === totalPages || totalPages === 0"
-        class="px-4 py-2 bg-gray-200 rounded disabled:opacity-50"
+        class="px-4 py-2 bg-gray-200 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-300 transition-colors"
+        aria-label="Next page"
       >
         Next →
       </button>
